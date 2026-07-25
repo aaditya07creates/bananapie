@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+radial-err.log
+radial-out.log
+iconsheet.png
+cand.png

@@ -1,0 +1,147 @@
+{
+  "trigger": {
+    "key": "q",
+    "modifiers": [
+      "ctrl",
+      "shift"
+    ]
+  },
+  "theme": {
+    "radius": 140,
+    "inner_radius": 52,
+    "wedge_gap": 2.5,
+    "submenu_dwell_ms": 300,
+    "opacity": 0.94,
+    "wedge": "#232427",
+    "wedge_active": "#3d6f9e",
+    "outline": "#37383d",
+    "text": "#b4b6bb",
+    "text_active": "#ffffff",
+    "font_size": 12,
+    "icon_size": 20,
+    "clip_chars": 26
+  },
+  "items": [
+    {
+      "label": "Volume +",
+      "icon": "",
+      "action": "system",
+      "target": "volumeup",
+      "repeat": true,
+      "repeat_ms": 90
+    },
+    {
+      "label": "Clipboard",
+      "icon": "",
+      "action": "clipboard_history"
+    },
+    {
+      "label": "Screenshot",
+      "icon": "",
+      "action": "system",
+      "target": "screenshot"
+    },
+    {
+      "label": "Volume -",
+      "icon": "",
+      "action": "system",
+      "target": "volumedown",
+      "repeat": true,
+      "repeat_ms": 90
+    },
+    {
+      "label": "System",
+      "icon": "",
+      "action": "menu",
+      "items": [
+        {
+          "label": "Mute",
+          "icon": "",
+          "action": "system",
+          "target": "volumemute"
+        },
+        {
+          "label": "Lock",
+          "icon": "",
+          "action": "system",
+          "target": "lock"
+        },
+        {
+          "label": "Desktop",
+          "icon": "",
+          "action": "system",
+          "target": "showdesktop"
+        },
+        {
+          "label": "Emoji",
+          "icon": "",
+          "action": "system",
+          "target": "emoji"
+        },
+        {
+          "label": "Task Mgr",
+          "icon": "",
+          "action": "system",
+          "target": "taskmanager"
+        }
+      ]
+    },
+    {
+      "label": "Apps",
+      "icon": "",
+      "action": "menu",
+      "items": [
+        {
+          "label": "YouTube",
+          "icon": "",
+          "action": "launch",
+          "target": "https://www.youtube.com",
+          "focus": true
+        },
+        {
+          "label": "Roblox",
+          "icon": "",
+          "action": "launch",
+          "target": "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Roblox\\Roblox Player.lnk",
+          "focus": [
+            "RobloxPlayerBeta.exe"
+          ]
+        },
+        {
+          "label": "Studio",
+          "icon": "",
+          "action": "launch",
+          "target": "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Roblox\\Roblox Studio.lnk",
+          "focus": [
+            "RobloxStudioBeta.exe"
+          ]
+        },
+        {
+          "label": "Explorer",
+          "icon": "",
+          "action": "launch",
+          "target": "%USERPROFILE%"
+        },
+        {
+          "label": "Terminal",
+          "icon": "",
+          "action": "shell",
+          "target": "wt.exe"
+        },
+        {
+          "label": "Downloads",
+          "icon": "",
+          "action": "launch",
+          "target": "%USERPROFILE%\\Downloads"
+        },
+        {
+          "label": "Settings",
+          "icon": "",
+          "action": "launch",
+          "target": "ms-settings:"
+        }
+      ]
+    }
+  ],
+  "clipboard_entries": 8
+}
