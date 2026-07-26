@@ -57,8 +57,15 @@ Wedges marked with three dots are submenus. Rest on one for about a third of a
 second and it opens under your cursor while you are still holding. Rest in the
 middle circle to go back up a level.
 
-Volume wedges repeat while you sit on them, so you hold and watch the volume
-slide instead of clicking eight times.
+Volume wedges ramp while you sit on them, so you hold and watch the volume
+slide instead of clicking eight times. They wait a moment before starting, so
+passing over one on your way somewhere else does not touch your volume. A quick
+press and release gives exactly one step.
+
+### The tray icon
+
+bananapie sits in the tray while it runs. Left click opens the ring at your
+cursor, right click gives you Open menu, Reload config and Quit.
 
 ## Clipboard history
 
@@ -74,16 +81,29 @@ The window is created with `WS_EX_NOACTIVATE` so it never takes focus off your
 text box, and the app restores focus to whatever window had it before pasting.
 No popup to dismiss, no clicking back into the field.
 
-## Configuring
+## Making it yours
 
-Everything is in `config.json`, read once at startup, so restart after editing.
+Everything lives in `config.json`. Save the file and the ring rebuilds within a
+second, no restart needed. If you typo the JSON, bananapie keeps running on the
+last good config and writes the reason to stderr.
 
-A wedge looks like this:
+### Adding a wedge
+
+A wedge is one object in the `items` list. This is the whole shape of it:
 
 ```json
 { "label": "Downloads", "icon": "", "action": "launch",
   "target": "%USERPROFILE%\\Downloads" }
 ```
+
+`label` is the text under the icon, `action` is what kind of thing it does, and
+`target` is what it does it to. Wedges are laid out clockwise starting from
+straight up, so the order in the list is the order around the ring.
+
+Six to eight wedges a ring is about right. Past that they get too narrow to hit
+without looking at them, which defeats the point.
+
+### What a wedge can do
 
 | action | what `target` means |
 | --- | --- |
@@ -97,23 +117,102 @@ A wedge looks like this:
 Built in `system` targets: `volumeup`, `volumedown`, `volumemute`, `lock`,
 `sleep`, `screenshot`, `clipboard`, `taskmanager`, `showdesktop`, `emoji`.
 
-Extras on any wedge:
+A few worked examples:
 
-* `"repeat": true` fires over and over while you hover, at `"repeat_ms"`.
-* `"focus": true` brings your default browser forward after opening a URL,
-  which is otherwise a coin flip when it was already running behind other
-  windows. Give it a list of executables to focus something else, for example
-  `"focus": ["RobloxStudioBeta.exe"]`.
+```json
+{ "label": "Discord", "action": "launch",
+  "target": "%LOCALAPPDATA%\\Discord\\Update.exe --processStart Discord.exe" }
 
-Icons are Segoe Fluent Icons codepoints, written like `""`. Emoji work too,
-they just look busier next to each other.
+{ "label": "Project", "action": "launch", "target": "D:\\code\\myproject" }
 
-The `theme` block covers size and colour. `radius` and `inner_radius` are
-pixels, `inner_radius` being the dead zone in the middle. `submenu_dwell_ms` is
-how long you rest on a submenu before it opens.
+{ "label": "Docs", "action": "launch", "target": "https://docs.python.org",
+  "focus": true }
 
-Six to eight wedges a ring is about right. Past that they get too narrow to hit
-without looking at them.
+{ "label": "Close tab", "action": "keys", "target": "ctrl+w" }
+
+{ "label": "New note", "action": "shell", "target": "notepad.exe" }
+```
+
+For `keys`, chain anything with `+`: modifiers are `ctrl`, `alt`, `shift` and
+`win`, and the rest can be letters, digits, `f1` through `f24`, or names like
+`enter`, `tab`, `esc`, `space`, `delete`, `home`, `pageup`, and the arrow keys.
+
+### Building a submenu
+
+Give a wedge `"action": "menu"` and a list of children. It can nest as deep as
+you want, though two levels is usually plenty.
+
+```json
+{
+  "label": "Window", "icon": "", "action": "menu",
+  "items": [
+    { "label": "Snap left",  "action": "keys", "target": "win+left" },
+    { "label": "Snap right", "action": "keys", "target": "win+right" },
+    { "label": "Maximise",   "action": "keys", "target": "win+up" },
+    { "label": "Close",      "action": "keys", "target": "alt+f4" }
+  ]
+}
+```
+
+You never click a submenu. Rest on it while holding and it opens under your
+cursor, so the whole thing stays one gesture. Rest in the middle to back out.
+
+### Extras on any wedge
+
+`"repeat": true` fires the action over and over while you hover it, at
+`"repeat_ms"` milliseconds apart. Good for volume, brightness, zoom.
+
+```json
+{ "label": "Zoom in", "action": "keys", "target": "ctrl+=",
+  "repeat": true, "repeat_ms": 120 }
+```
+
+`"focus"` brings a window forward after launching. `true` means your default
+browser, which is otherwise a coin flip when it was already running behind
+other windows. A list of executables focuses something else:
+
+```json
+{ "label": "Studio", "action": "launch", "target": "...\\Roblox Studio.lnk",
+  "focus": ["RobloxStudioBeta.exe"] }
+```
+
+### Icons
+
+Icons are single characters from Segoe Fluent Icons, written as a codepoint
+like `""`. Emoji work too, they just look busier sitting next to each other.
+
+To find one, open Character Map, pick Segoe Fluent Icons (or Segoe MDL2 Assets
+on Windows 10), and browse the private use area from E700 onwards. Copy the
+character straight into the config, or write the escape.
+
+Leave `icon` out entirely and the label is centred in the wedge on its own,
+which reads fine for text heavy rings.
+
+### Look and feel
+
+The `theme` block:
+
+| key | what it does |
+| --- | --- |
+| `radius` | outer radius of the ring in pixels |
+| `inner_radius` | the dead zone in the middle, where releasing cancels |
+| `wedge`, `wedge_active` | wedge colour, and the colour of the hovered one |
+| `outline`, `text`, `text_active` | divider and label colours |
+| `opacity` | whole window, 0 to 1 |
+| `font_size`, `icon_size` | label and icon size in pixels |
+| `submenu_dwell_ms` | how long you rest on a submenu before it opens |
+| `repeat_delay_ms` | how long before a repeating wedge starts ramping |
+| `clip_chars` | how much of each clipboard entry to show |
+
+### The trigger
+
+```json
+"trigger": { "key": "q", "modifiers": ["ctrl", "shift"] }
+```
+
+`modifiers` can be any of `ctrl`, `alt`, `shift`, `win`, or empty. Avoid
+`ctrl+alt` combinations: on many keyboard layouts that is AltGr, and the
+combination already types a character.
 
 ## How it works
 
@@ -125,6 +224,10 @@ the UI thread through a queue. It cannot share a thread with tkinter: tkinter's
 `mainloop` releases the GIL while it blocks in the Windows message pump, and a
 ctypes callback firing in that window runs with no valid Python thread state,
 which takes the whole process down.
+
+The tray icon gets a third thread for the same class of reason. `TrackPopupMenu`
+blocks while its menu is open, and a thread that is blocked cannot service a low
+level hook, which Windows quietly responds to by removing it.
 
 ## Known issues
 
