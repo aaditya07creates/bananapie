@@ -19,7 +19,8 @@
     "text_active": "#ffffff",
     "font_size": 12,
     "icon_size": 20,
-    "clip_chars": 26
+    "clip_chars": 26,
+    "repeat_delay_ms": 400
   },
   "items": [
     {

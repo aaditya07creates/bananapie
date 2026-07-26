@@ -16,6 +16,7 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -454,6 +455,216 @@ def run_system(name):
 
 
 # --------------------------------------------------------------------------
+# Tray icon
+# --------------------------------------------------------------------------
+
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+
+WM_APP = 0x8000
+TRAY_CALLBACK = WM_APP + 1
+WM_DESTROY = 0x0002
+WM_COMMAND = 0x0111
+WM_NULL = 0x0000
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONUP = 0x0205
+NIM_ADD, NIM_DELETE = 0, 2
+NIF_MESSAGE, NIF_ICON, NIF_TIP = 0x01, 0x02, 0x04
+IMAGE_ICON = 1
+LR_LOADFROMFILE = 0x0010
+MF_STRING, MF_SEPARATOR = 0x0000, 0x0800
+TPM_RIGHTBUTTON, TPM_RETURNCMD = 0x0002, 0x0100
+IDI_APPLICATION = 32512
+
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+
+
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wt.UINT),
+        ("lpfnWndProc", WNDPROC),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wt.HINSTANCE),
+        ("hIcon", wt.HICON),
+        ("hCursor", wt.HANDLE),
+        ("hbrBackground", wt.HBRUSH),
+        ("lpszMenuName", wt.LPCWSTR),
+        ("lpszClassName", wt.LPCWSTR),
+    ]
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("hWnd", wt.HWND),
+        ("uID", wt.UINT),
+        ("uFlags", wt.UINT),
+        ("uCallbackMessage", wt.UINT),
+        ("hIcon", wt.HICON),
+        ("szTip", wt.WCHAR * 128),
+        ("dwState", wt.DWORD),
+        ("dwStateMask", wt.DWORD),
+        ("szInfo", wt.WCHAR * 256),
+        ("uVersion", wt.UINT),
+        ("szInfoTitle", wt.WCHAR * 64),
+        ("dwInfoFlags", wt.DWORD),
+        ("guidItem", ctypes.c_byte * 16),
+        ("hBalloonIcon", wt.HICON),
+    ]
+
+
+# Handles are pointer sized; without explicit argtypes ctypes truncates them
+# to a C int and the call fails with an overflow.
+user32.CreateWindowExW.restype = wt.HWND
+user32.CreateWindowExW.argtypes = [
+    wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+user32.DefWindowProcW.restype = LRESULT
+user32.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.LoadImageW.restype = wt.HANDLE
+user32.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, wt.UINT,
+                              ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.LoadIconW.restype = wt.HICON
+user32.LoadIconW.argtypes = [wt.HINSTANCE, wt.LPCWSTR]
+user32.CreatePopupMenu.restype = wt.HMENU
+user32.AppendMenuW.argtypes = [wt.HMENU, wt.UINT, ctypes.c_size_t, wt.LPCWSTR]
+user32.TrackPopupMenuEx.restype = ctypes.c_int
+user32.TrackPopupMenuEx.argtypes = [wt.HMENU, wt.UINT, ctypes.c_int,
+                                    ctypes.c_int, wt.HWND, wt.LPVOID]
+user32.DestroyMenu.argtypes = [wt.HMENU]
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.DispatchMessageW.argtypes = [ctypes.c_void_p]
+user32.TranslateMessage.argtypes = [ctypes.c_void_p]
+shell32.Shell_NotifyIconW.argtypes = [wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
+
+
+def make_tray_icon_file(theme):
+    """Draw the app icon once and hand Windows a real .ico on disk."""
+    size = 64
+    img = Image.new("RGBA", (size * SS, size * SS), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    accent = rgb(theme.get("wedge_active", "#3d6f9e"))
+    body = rgb(theme.get("text", "#b4b6bb"))
+    pad = 3 * SS
+    box = [pad, pad, size * SS - pad, size * SS - pad]
+    for i in range(4):
+        fill = accent if i == 0 else body
+        d.pieslice(box, i * 90 - 88, i * 90 - 4, fill=fill)
+    hole = size * SS * 0.29
+    mid = size * SS / 2
+    d.ellipse([mid - hole, mid - hole, mid + hole, mid + hole], fill=(0, 0, 0, 0))
+    img = img.resize((size, size), Image.LANCZOS)
+    path = os.path.join(tempfile.gettempdir(), "bananapie.ico")
+    img.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64)])
+    return path
+
+
+class TrayIcon:
+    """A Shell_NotifyIcon tray entry with a right click menu.
+
+    Runs on its own thread with its own message loop. It deliberately does not
+    share the hook thread: TrackPopupMenu blocks while the menu is open, and a
+    blocked thread cannot service the keyboard hook, which Windows responds to
+    by quietly removing it.
+    """
+
+    ITEMS = [(1, "Open menu"), (2, "Reload config"), (0, None), (3, "Quit")]
+
+    def __init__(self, theme, on_command):
+        self.theme = theme
+        self.on_command = on_command
+        self.hwnd = None
+        self.hicon = None
+        self._proc = None
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        self._proc = WNDPROC(self._wndproc)
+        hinst = kernel32.GetModuleHandleW(None)
+        cls = WNDCLASSW()
+        cls.lpfnWndProc = self._proc
+        cls.hInstance = hinst
+        cls.lpszClassName = "BananapieTray"
+        if not user32.RegisterClassW(ctypes.byref(cls)):
+            print("[radialmenu] tray: RegisterClass failed", file=sys.stderr)
+            return
+        self.hwnd = user32.CreateWindowExW(0, "BananapieTray", "bananapie",
+                                           0, 0, 0, 0, 0, None, None, hinst, None)
+        if not self.hwnd:
+            print("[radialmenu] tray: CreateWindow failed", file=sys.stderr)
+            return
+
+        try:
+            path = make_tray_icon_file(self.theme)
+            self.hicon = user32.LoadImageW(None, path, IMAGE_ICON, 0, 0,
+                                           LR_LOADFROMFILE)
+        except Exception as exc:
+            print(f"[radialmenu] tray: icon failed ({exc})", file=sys.stderr)
+            self.hicon = None
+        if not self.hicon:
+            self.hicon = user32.LoadIconW(None, wt.LPCWSTR(IDI_APPLICATION))
+
+        data = NOTIFYICONDATAW()
+        data.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        data.hWnd = self.hwnd
+        data.uID = 1
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        data.uCallbackMessage = TRAY_CALLBACK
+        data.hIcon = self.hicon
+        data.szTip = "bananapie"
+        self.data = data
+        if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(data)):
+            print("[radialmenu] tray: Shell_NotifyIcon failed", file=sys.stderr)
+            return
+
+        msg = ctypes.create_string_buffer(64)
+        while user32.GetMessageW(msg, None, 0, 0) > 0:
+            user32.TranslateMessage(msg)
+            user32.DispatchMessageW(msg)
+
+    def remove(self):
+        if self.hwnd:
+            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self.data))
+
+    def _wndproc(self, hwnd, msg, wparam, lparam):
+        if msg == TRAY_CALLBACK:
+            event = lparam & 0xFFFF
+            if event == WM_RBUTTONUP:
+                self._show_menu()
+            elif event == WM_LBUTTONUP:
+                self.on_command(1)
+            return 0
+        if msg == WM_DESTROY:
+            user32.PostQuitMessage(0)
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def _show_menu(self):
+        menu = user32.CreatePopupMenu()
+        for ident, text in self.ITEMS:
+            if text is None:
+                user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+            else:
+                user32.AppendMenuW(menu, MF_STRING, ident, text)
+        pt = wt.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        # Required so the menu dismisses when focus moves elsewhere.
+        user32.SetForegroundWindow(self.hwnd)
+        choice = user32.TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                                         pt.x, pt.y, self.hwnd, None)
+        user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
+        user32.DestroyMenu(menu)
+        if choice:
+            self.on_command(choice)
+
+
+# --------------------------------------------------------------------------
 # The radial menu window
 # --------------------------------------------------------------------------
 
@@ -525,6 +736,7 @@ class RadialMenu:
         self.hover_since = 0.0
         self.last_repeat = 0.0
         self.dwell_ms = theme.get("submenu_dwell_ms", 300)
+        self.repeat_delay = theme.get("repeat_delay_ms", 400)
 
         self.win.bind("<Escape>", lambda e: self.close())
 
@@ -591,8 +803,12 @@ class RadialMenu:
                 if (now - self.hover_since) * 1000 >= self.dwell_ms:
                     self._descend(item)
             elif item.get("repeat"):
-                interval = item.get("repeat_ms", 120) / 1000.0
-                if now - self.last_repeat >= interval:
+                # Wait before the first tick, so passing over a repeating wedge
+                # on the way to another one does not fire it.
+                delay = item.get("repeat_delay_ms", self.repeat_delay) / 1000.0
+                if now - self.hover_since < delay:
+                    pass
+                elif now - self.last_repeat >= item.get("repeat_ms", 120) / 1000.0:
                     self.last_repeat = now
                     self._fire(item)
 
@@ -658,7 +874,11 @@ class RadialMenu:
         if item.get("action") in ("menu", "clipboard_history"):
             return  # a submenu is entered by dwelling, never by releasing
         if item.get("repeat"):
-            return  # already fired continuously while hovered
+            # Held long enough to ramp: those ticks already happened. Released
+            # before the ramp started: give a single step.
+            if not self.last_repeat:
+                self._fire(item)
+            return
         self._fire(item)
 
     # -- drawing -----------------------------------------------------------
@@ -781,13 +1001,7 @@ class Daemon:
 
     def __init__(self, config):
         self.config = config
-        trigger = config.get("trigger", {})
-        key = str(trigger.get("key", "q")).lower()
-        if key not in VK:
-            raise ValueError(f"trigger key {key!r} is not a known key name")
-        self.trigger_vk = VK[key]
-        self.trigger_mods = [MODIFIER_VKS[m.lower()]
-                             for m in trigger.get("modifiers", [])]
+        self._apply_trigger(config)
 
         self.root = tk.Tk()
         self.root.withdraw()
@@ -796,16 +1010,60 @@ class Daemon:
         self.menu = RadialMenu(self.root, config["theme"], clips=self.clips)
 
         self.events = queue.Queue()
+        self.tray = TrayIcon(config["theme"],
+                             lambda cmd: self.events.put(("tray", cmd)))
+        self.config_mtime = self._mtime()
         self.down_at = 0.0
         self.held = False
         self.hook = None
         self._proc = None  # keep the callback alive for the hook's lifetime
 
+    def _apply_trigger(self, config):
+        trigger = config.get("trigger", {})
+        key = str(trigger.get("key", "q")).lower()
+        if key not in VK:
+            raise ValueError(f"trigger key {key!r} is not a known key name")
+        self.trigger_vk = VK[key]
+        self.trigger_mods = [MODIFIER_VKS[m.lower()]
+                             for m in trigger.get("modifiers", [])]
+
+    def _mtime(self):
+        try:
+            return os.path.getmtime(CONFIG_PATH)
+        except OSError:
+            return 0
+
     def run(self):
-        thread = threading.Thread(target=self._hook_thread, daemon=True)
-        thread.start()
+        threading.Thread(target=self._hook_thread, daemon=True).start()
+        self.tray.start()
         self.root.after(10, self._drain)
-        self.root.mainloop()
+        self.root.after(1000, self._watch_config)
+        try:
+            self.root.mainloop()
+        finally:
+            self.tray.remove()
+
+    def _watch_config(self):
+        mtime = self._mtime()
+        if mtime and mtime != self.config_mtime:
+            self.config_mtime = mtime
+            self.reload()
+        self.root.after(1000, self._watch_config)
+
+    def reload(self):
+        """Re-read config.json and rebuild the ring. Never fatal: a half saved
+        or malformed file just leaves the previous config in place."""
+        try:
+            config = load_config()
+            self._apply_trigger(config)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            print(f"[radialmenu] config not reloaded: {exc}", file=sys.stderr)
+            return
+        self.config = config
+        self.menu.close()
+        self.menu = RadialMenu(self.root, config["theme"], clips=self.clips)
+        self.clips.limit = config.get("clipboard_entries", 8)
+        print("[radialmenu] config reloaded", file=sys.stderr)
 
     # -- hook thread -------------------------------------------------------
 
@@ -863,6 +1121,15 @@ class Daemon:
                 elif kind == "release":
                     if self.menu.visible:
                         self.menu.activate(self.menu.index_at(*cursor_pos()))
+                elif kind == "tray":
+                    if payload == 1:
+                        self.menu.open(self.config["items"], *cursor_pos())
+                    elif payload == 2:
+                        self.config_mtime = self._mtime()
+                        self.reload()
+                    elif payload == 3:
+                        self.root.destroy()
+                        return
                 elif kind == "fatal":
                     self.root.destroy()
                     return
@@ -879,6 +1146,13 @@ def load_config():
 def main():
     if sys.platform != "win32":
         sys.exit("radialmenu is Windows-only")
+    try:
+        # Otherwise the cursor is reported in physical pixels while the window
+        # is placed in logical ones, so the ring lands off-cursor when a
+        # display is scaled.
+        ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
+    except (OSError, AttributeError):
+        pass
     Daemon(load_config()).run()
 
 
